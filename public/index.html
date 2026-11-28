@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LanguA+ge Challenge · 4 клас</title>
+<style>
+:root{font:17px/1.55 system-ui,sans-serif;color:#152840;background:#edf4f8}
+*{box-sizing:border-box}
+body{margin:0}
+header{position:sticky;top:0;background:#102939;color:white;padding:12px max(16px,calc((100vw - 860px)/2));display:flex;justify-content:space-between;gap:12px;z-index:1}
+#clock{font-variant-numeric:tabular-nums;white-space:nowrap}
+main{max-width:894px;padding:18px;margin:auto}
+section,article{background:white;border:1px solid #cbdce5;border-radius:18px;padding:clamp(15px,4vw,32px);margin:0 0 16px}
+h1,h2{line-height:1.15;margin-top:0}
+.passage{white-space:pre-wrap;background:#eff8f6;border-left:4px solid #00776b;padding:14px;border-radius:8px}
+fieldset{border:1px solid #ccdce4;border-radius:10px;margin:16px 0;padding:12px;min-width:0}
+legend{font-weight:700;white-space:pre-line;padding:0 6px}
+label{display:block;padding:5px 0}
+input,select,button{font:inherit}
+input[type=text],select{width:100%;padding:9px;border:1px solid #627e90;border-radius:7px}
+input[type=radio],input[type=checkbox]{accent-color:#006c61}
+button{background:#006c61;color:white;border:0;border-radius:9px;padding:10px 18px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+.status{font-weight:650;color:#225166}
+.alert{color:#934523}
+[hidden]{display:none!important}
+</style>
+<header><strong>LanguA+ge Challenge</strong><span id="clock" aria-label="Залишок часу"></span></header>
+<main>
+<section id="welcome">
+<h1>Олімпіада з англійської мови</h1>
+<p>4 клас · A1 · 45 хвилин · 24 запитання · 24 бали</p>
+<p id="opening" class="status" role="status">Перевіряємо час відкриття…</p>
+<h2>Правила доброчесності</h2>
+<ul>
+<li>Працюй самостійно. Не проси допомоги в дорослих чи друзів.</li>
+<li>Користуйся лише пристроєм, на якому проходиш тест. Відклади телефон, смартгодинник та інші гаджети.</li>
+<li>Не користуйся словниками, перекладачами, пошуком, ШІ й підказками.</li>
+<li>Залишайся на вкладці тесту. Виходи з неї фіксуються. Копіювання та вставлення під час тесту вимкнені.</li>
+<li>Не фотографуй і не поширюй завдання. Якщо виникла технічна проблема, повідом учителя.</li>
+<li>Таймер запуститься після натискання «Почати тест». Коли час спливе, збережені відповіді буде здано автоматично.</li>
+</ul>
+<form id="entry">
+<label>Ім’я<input type="text" name="first" maxlength="70" required></label>
+<label>Прізвище<input type="text" name="last" maxlength="70" required></label>
+<label>Клас<input type="text" name="form" maxlength="70" placeholder="Наприклад, 4-А" required></label>
+<label><input type="checkbox" name="agree" required> Я прочитав / прочитала правила й погоджуюся їх виконувати.</label>
+<button id="start" disabled>Почати тест</button>
+</form>
+</section>
+<section id="notice" class="alert" role="status" hidden></section>
+<div id="exam" hidden>
+<div id="questions" lang="en"></div>
+<section><p id="progress"></p><p id="saving" role="status"></p><button id="finish">Здати тест</button></section>
+</div>
+<section id="complete" hidden><h1>Роботу здано</h1><p>Відповіді збережено. Дякуємо за участь у LanguA+ge Challenge!</p></section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const storageKey = 'languAge-grade4-20261128';
+const formatter = new Intl.DateTimeFormat('uk-UA',{dateStyle:'long',timeStyle:'short',timeZone:'Europe/Kyiv'});
+let id, deadline, serverTime, syncTime, hiddenAt, answers, active = false, pendingTab = false;
+let queue = Promise.resolve();
+let starting = false;
+let opensAt = 0;
+let dirty = false;
+let pendingFinish = false;
+async function api(path, body) {
+  const response = await fetch('/api'+path,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function tell(message) {
+  el('notice').textContent = message;
+  el('notice').hidden = !message;
+}
+function node(tag,content,parent) {
+  const child = document.createElement(tag);
+  child.textContent = content;
+  parent.append(child);
+  return child;
+}
+function render(tasks) {
+  let index = 0;
+  for (const [title, instruction, passage, questions, letters] of tasks) {
+    const card = node('article','',el('questions'));
+    node('h2',title,card);
+    node('p',instruction,card);
+    node('div',passage,card).className = 'passage';
+    for (const [prompt,...options] of questions) {
+      const i = index++;
+      const group = node('fieldset','',card);
+      node('legend',(i+1)+'. '+(prompt.text || prompt),group);
+      if (prompt.image) {
+        const picture = node('img','',group);
+        picture.src = prompt.image;
+        picture.alt = '';
+        picture.width = 86;
+        picture.style.float = 'right';
+      }
+      const choices = letters ? [...letters] : options;
+      choices.forEach((option,j) => {
+        const letter = 'ABCDEF'[j];
+        const label = node('label','',group);
+        const radio = node('input','',label);
+        radio.type = 'radio';
+        radio.name = 'q'+i;
+        radio.checked = answers[i] === letter;
+        label.append(' '+letter+(letters ? '' : '. '+option));
+        radio.onchange = () => {
+          answers[i] = letter;
+          dirty = true;
+          progress();
+          update();
+        };
+      });
+    }
+  }
+}
+function progress() {
+  el('progress').textContent = 'Відповідей: '+answers.filter(Boolean).length+' із 24';
+}
+function show(state) {
+  deadline = state.deadline;
+  serverTime = state.now;
+  syncTime = performance.now();
+  el('welcome').hidden = true;
+  if (state.done) {
+    active = false;
+    el('exam').hidden = true;
+    el('complete').hidden = false;
+    el('clock').textContent = '';
+    tell('');
+    return;
+  }
+  if (!active) {
+    answers = state.answers;
+    active = true;
+    el('exam').hidden = false;
+    render(state.tasks);
+    progress();
+  }
+}
+function update(finish = false) {
+  pendingFinish ||= finish;
+  queue = queue.then(async () => {
+    if (!active) return;
+    const tab = pendingTab;
+    const submit = pendingFinish;
+    const changed = dirty;
+    pendingTab = false;
+    dirty = false;
+    try {
+      const state = await api('/attempt',{id,answers:changed || submit ? answers : undefined,tab,finish:submit});
+      if (submit) pendingFinish = false;
+      show(state);
+      el('saving').textContent = 'Відповіді збережено.';
+    } catch {
+      pendingTab ||= tab;
+      dirty ||= changed;
+      el('saving').textContent = 'З’єднання перервано. Сторінка повторить спробу збереження.';
+      el('finish').disabled = false;
+    }
+  });
+}
+async function status() {
+  if (starting || active || el('welcome').hidden) return;
+  if (opensAt && performance.now() < opensAt - 30000) return;
+  try {
+    const {opens,now} = await api('/status');
+    opensAt = performance.now() + Math.max(0,opens-now);
+    if (now >= opens) opensAt = Infinity;
+    el('opening').textContent = now < opens ? 'Відкриття: '+formatter.format(opens)+' за Києвом.' : 'Тест відкрито. Можна починати.';
+    el('start').disabled = starting || now < opens;
+  } catch {
+    el('opening').textContent = 'Чекаємо на з’єднання із сервером…';
+    el('start').disabled = true;
+  }
+}
+el('entry').onsubmit = async event => {
+  event.preventDefault();
+  if (starting || active) return;
+  starting = true;
+  el('start').disabled = true;
+  const form = Object.fromEntries(new FormData(event.target));
+  try {
+    const state = await api('/start',form);
+    id = state.id;
+    try { sessionStorage.setItem(storageKey,id); } catch {}
+    tell('');
+    show(state);
+  } catch (error) {
+    tell(error.message);
+    el('start').disabled = false;
+  } finally {
+    starting = false;
+  }
+};
+el('finish').onclick = () => {
+  const remaining = answers.filter(answer => !answer).length;
+  if (window.confirm(remaining ? 'Є запитання без відповіді: '+remaining+'. Здати тест?' : 'Здати тест?')) {
+    el('finish').disabled = true;
+    update(true);
+  }
+};
+for (const event of ['copy','cut','paste','contextmenu']) document.addEventListener(event,e => {if(active) e.preventDefault();});
+document.addEventListener('visibilitychange',() => {
+  if (!active) return;
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    return;
+  }
+  if (hiddenAt !== undefined && performance.now()-hiddenAt >= 3000) {
+    pendingTab = true;
+    tell('Вихід із вкладки зафіксовано. Продовжуй виконувати тест.');
+    update();
+  }
+  hiddenAt = undefined;
+});
+setInterval(() => {
+  if (!active) return;
+  const left = Math.max(0,Math.ceil((deadline-serverTime-(performance.now()-syncTime))/1000));
+  el('clock').textContent = Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+  if (!left) {
+    el('questions').inert = true;
+    el('finish').disabled = true;
+  }
+},250);
+setInterval(() => {
+  if (active && (dirty || pendingTab || pendingFinish || el('questions').inert)) update();
+  else if (!active) status();
+},5000);
+(async () => {
+  try {
+    id = sessionStorage.getItem(storageKey);
+    if (id) { show(await api('/attempt',{id})); return; }
+  } catch { tell('Попередню спробу поки не вдалося відновити. Якщо вона була розпочата, звернись до вчителя.'); }
+  status();
+})();
+</script>
+</html>
